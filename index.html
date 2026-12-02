@@ -213,7 +213,7 @@ hr{border:0;border-top:1px solid var(--line);margin:2px 0;width:100%}
 <script>
 (() => {
 'use strict';
-const VERSION = 6;
+const VERSION = 7;
 const PREFIX = 'habits1.';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -552,13 +552,22 @@ function rowHtml(h) {
   </div>`;
 }
 
+// On a day when some habits of a shared row are off (Monday to Friday ones on a weekend), leave their parts out of a
+// title written one part per habit, so "Tidy 5, Pics 5, Ital/Port" reads "Tidy 5, Pics 5" on Saturday.
+function shownTitle(g) {
+  const all = groupMembers(g.section, g.group, isWeekly(g.members[0]));
+  if (all.length <= g.members.length) return g.group;
+  const parts = g.group.split(',').map(t => t.trim());
+  if (parts.length !== all.length || !parts.every(Boolean)) return g.group;
+  return all.map((m, i) => g.members.includes(m) ? parts[i] : '').filter(Boolean).join(/,\s/.test(g.group) ? ', ' : ',');
+}
 function groupHtml(g) {
-  const {labels, numbered} = boxLabels(g.group, g.members);
+  const title = shownTitle(g); const {labels, numbered} = boxLabels(title, g.members);
   const wk = isWeekly(g.members[0]); const isOn = m => isDone(m, S.day);
   const done = g.members.filter(isOn).length; const all = done === g.members.length;
-  const head = `<span class="name">${esc(g.group)}</span><span class="goal">${done} of ${g.members.length}${g.members.some(m => m.council) ? '<span class="tag small">Council</span>' : ''}</span>`;
+  const head = `<span class="name">${esc(title)}</span><span class="goal">${done} of ${g.members.length}${g.members.some(m => m.council) ? '<span class="tag small">Council</span>' : ''}</span>`;
   return `<div class="row grp${all ? ' on' : ''}">
-    ${numbered ? `<button class="grow" data-act="grp-next" data-g="${esc(g.group)}" data-s="${esc(g.section)}"${wk ? ' data-w="1"' : ''} aria-label="Mark the next ${esc(g.group)}">${head}</button>` : `<div class="grow static">${head}</div>`}
+    ${numbered ? `<button class="grow" data-act="grp-next" data-g="${esc(g.group)}" data-s="${esc(g.section)}"${wk ? ' data-w="1"' : ''} aria-label="Mark the next ${esc(title)}">${head}</button>` : `<div class="grow static">${head}</div>`}
     <div class="gboxes${g.members.length > 3 ? ' many' : ''}">${g.members.map((m, i) => { const on = isOn(m);
       return `<button class="gbox${on ? ' on' : ''}${S.just === m.id ? ' just' : ''}" data-act="${wk ? 'toggle-week' : 'toggle'}" data-h="${esc(m.id)}" aria-pressed="${on}" aria-label="${esc(m.name)}">${esc(labels[i])}</button>`; }).join('')}</div>
   </div>`;
