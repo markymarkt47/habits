@@ -103,18 +103,18 @@ button.row:active,.row .grow:active{background:var(--surface-2)}
 .row.met .num{background:var(--c);border-color:var(--c);color:var(--on-c)}
 .row.over .num{background:var(--bad);border-color:var(--bad);color:var(--on-c)}
 .row .name .goal{display:block;margin-top:1px}
-.row.grp{padding:0 10px 0 0;gap:8px}
+.row.grp{padding:0 10px 0 0;gap:0 8px;flex-wrap:wrap}
+.row.grp .grow{flex:1 1 auto}
+.row.grp .gboxes{margin:6px 0 6px auto}
+.tag.small{margin-left:6px;vertical-align:0}
 .row .grow.static{cursor:default}
 .row .grow.static:active{background:none}
 .gboxes{display:flex;gap:6px;flex:none}
+@media (max-width:389px){.gboxes.many{gap:4px}.gboxes.many .gbox{width:33px;height:33px;border-radius:9px}}
 .gbox{flex:none;width:36px;height:36px;border-radius:10px;border:2px solid var(--box);background:none;font-size:14px;font-weight:700;color:var(--ink-2);display:grid;place-items:center;padding:0;font-variant-numeric:tabular-nums}
 .gbox.on{background:var(--c);border-color:var(--c);color:var(--on-c)}
 .gbox.just{animation:pop .22s ease-out}
 .row.grp.on .name{color:var(--ink-2)}
-.row.grp.stacked{flex-wrap:wrap;padding-bottom:10px}
-.row.grp.stacked .grow{flex-basis:100%;padding-bottom:6px}
-.row.grp.stacked .gboxes{padding-left:14px;gap:8px}
-.row.grp.stacked .gbox{width:42px;height:40px}
 .cell.rest{opacity:.35}
 .cell.wkdone{border-style:dashed;border-color:var(--c)}
 .seg.seg3{grid-template-columns:1fr 1fr 1fr}
@@ -210,7 +210,7 @@ hr{border:0;border-top:1px solid var(--line);margin:2px 0;width:100%}
 <script>
 (() => {
 'use strict';
-const VERSION = 3;
+const VERSION = 4;
 const PREFIX = 'habits1.';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -357,8 +357,13 @@ function boxLabels(name, members) {
   const re = new RegExp('^' + reEsc(name) + '\\s*#?(\\d+)$', 'i');
   const nums = members.map(m => { const x = re.exec(m.name.trim()); return x ? x[1] : ''; });
   if (nums.every(Boolean)) return {labels: nums, numbered: true};
-  const first = members.map(m => m.name.trim().charAt(0).toUpperCase());
-  return {numbered: false, labels: members.map((m, i) => first.filter(f => f === first[i]).length > 1 ? first[i] + m.name.trim().charAt(1).toLowerCase() : first[i])};
+  // Leave out the words every name starts with, so "Read book" and "Read paper" give B and P.
+  const words = members.map(m => m.name.trim().split(/\s+/));
+  let skip = 0;
+  while (words.every(w => w.length > skip + 1 && w[skip].toLowerCase() === words[0][skip].toLowerCase())) skip++;
+  const rest = words.map(w => w.slice(skip).join(' '));
+  const first = rest.map(r => /^\d/.test(r) ? r.match(/^\d+/)[0] : r.charAt(0).toUpperCase());
+  return {numbered: false, labels: rest.map((r, i) => !/^\d/.test(r) && first.filter(f => f === first[i]).length > 1 ? first[i] + r.charAt(1).toLowerCase() : first[i])};
 }
 function goalText(h) {
   if (h.type !== 'count' || h.target === '') return '';
@@ -522,7 +527,7 @@ function rowHtml(h) {
   const v = val(h.id, S.day); const just = S.just === h.id ? ' just' : '';
   if (h.type !== 'count') {
     const on = isDone(h, S.day); let sub = '';
-    if (isWeekly(h)) { const ms = weekMarks(h, S.day); sub = !ms.length ? 'Once a week' : ms.includes(S.today) ? 'Done today' : 'Done ' + dayName(ms[0]); }
+    if (isWeekly(h)) { const ms = weekMarks(h, S.day); sub = !ms.length ? (/week/i.test(h.section) ? '' : 'Once a week') : ms.includes(S.today) ? 'Done today' : 'Done ' + dayName(ms[0]); }
     return `<button class="row yn${on ? ' on' : ''}${just}" data-act="${isWeekly(h) ? 'toggle-week' : 'toggle'}" data-h="${esc(h.id)}" aria-pressed="${on}">
       <span class="name">${esc(h.name)}${h.council ? '<span class="tag">Council</span>' : ''}${sub ? `<span class="goal">${esc(sub)}</span>` : ''}</span><span class="box" aria-hidden="true">${ICON.check}</span></button>`;
   }
@@ -539,10 +544,10 @@ function rowHtml(h) {
 function groupHtml(g) {
   const {labels, numbered} = boxLabels(g.group, g.members);
   const done = g.members.filter(m => val(m.id, S.day) > 0).length; const all = done === g.members.length;
-  const head = `<span class="name">${esc(g.group)}</span><span class="goal">${done} of ${g.members.length}</span>`;
-  return `<div class="row grp${all ? ' on' : ''}${g.members.length > 4 ? ' stacked' : ''}">
+  const head = `<span class="name">${esc(g.group)}</span><span class="goal">${done} of ${g.members.length}${g.members.some(m => m.council) ? '<span class="tag small">Council</span>' : ''}</span>`;
+  return `<div class="row grp${all ? ' on' : ''}">
     ${numbered ? `<button class="grow" data-act="grp-next" data-g="${esc(g.group)}" data-s="${esc(g.section)}" aria-label="Mark the next ${esc(g.group)}">${head}</button>` : `<div class="grow static">${head}</div>`}
-    <div class="gboxes">${g.members.map((m, i) => { const on = val(m.id, S.day) > 0;
+    <div class="gboxes${g.members.length > 4 ? ' many' : ''}">${g.members.map((m, i) => { const on = val(m.id, S.day) > 0;
       return `<button class="gbox${on ? ' on' : ''}${S.just === m.id ? ' just' : ''}" data-act="toggle" data-h="${esc(m.id)}" aria-pressed="${on}" aria-label="${esc(m.name)}">${esc(labels[i])}</button>`; }).join('')}</div>
   </div>`;
 }
@@ -571,7 +576,7 @@ function renderToday() {
     const open = !S.ui.collapsed[s.name];
     return `<section class="sec" style="--c:var(--c${i % 7})">
       <button class="sec-head" data-act="collapse" data-s="${esc(s.name)}" aria-expanded="${open}">
-        <span class="sec-name">${esc(s.name)}</span><span class="sec-count${todo.length && done === todo.length ? ' all' : ''}">${todo.length ? `${done} of ${todo.length}` : ''}</span>${ICON.down}</button>
+        <span class="sec-name">${esc(s.name)}</span><span class="sec-count${todo.length && done === todo.length ? ' all' : ''}">${todo.length ? `${done} of ${todo.length}${vis.every(isWeekly) ? ' this week' : ''}` : ''}</span>${ICON.down}</button>
       ${open ? `<div class="rows">${buildItems(vis).map(itemHtml).join('')}</div>` : ''}
     </section>`;
   }).join('') + (resting ? `<p class="hint">${resting} Monday to Friday ${resting === 1 ? 'habit is' : 'habits are'} off today.</p>` : '') + `<button class="add" data-act="add-habit">Add a habit</button>`;
