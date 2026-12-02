@@ -102,6 +102,22 @@ button.row:active,.row .grow:active{background:var(--surface-2)}
 .num{flex:none;min-width:44px;height:40px;padding:0 8px;border-radius:11px;border:2px solid var(--box);background:none;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
 .row.met .num{background:var(--c);border-color:var(--c);color:var(--on-c)}
 .row.over .num{background:var(--bad);border-color:var(--bad);color:var(--on-c)}
+.row .name .goal{display:block;margin-top:1px}
+.row.grp{padding:0 10px 0 0;gap:8px}
+.row .grow.static{cursor:default}
+.row .grow.static:active{background:none}
+.gboxes{display:flex;gap:6px;flex:none}
+.gbox{flex:none;width:36px;height:36px;border-radius:10px;border:2px solid var(--box);background:none;font-size:14px;font-weight:700;color:var(--ink-2);display:grid;place-items:center;padding:0;font-variant-numeric:tabular-nums}
+.gbox.on{background:var(--c);border-color:var(--c);color:var(--on-c)}
+.gbox.just{animation:pop .22s ease-out}
+.row.grp.on .name{color:var(--ink-2)}
+.row.grp.stacked{flex-wrap:wrap;padding-bottom:10px}
+.row.grp.stacked .grow{flex-basis:100%;padding-bottom:6px}
+.row.grp.stacked .gboxes{padding-left:14px;gap:8px}
+.row.grp.stacked .gbox{width:42px;height:40px}
+.cell.rest{opacity:.35}
+.cell.wkdone{border-style:dashed;border-color:var(--c)}
+.seg.seg3{grid-template-columns:1fr 1fr 1fr}
 .add{display:block;width:100%;margin:4px 0 20px;padding:14px;border-radius:14px;border:1px dashed var(--box);background:none;color:var(--ink-2);font-weight:600}
 .empty{padding:28px 16px;text-align:center;color:var(--ink-2)}
 
@@ -179,7 +195,7 @@ textarea.inp{font:inherit;font-size:14px;min-height:84px;resize:vertical;word-br
 .bignum input{width:120px;text-align:center;font-size:34px;font-weight:700;padding:8px;border-radius:14px;border:2px solid var(--box);background:var(--surface);font-variant-numeric:tabular-nums}
 hr{border:0;border-top:1px solid var(--line);margin:2px 0;width:100%}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;max-width:calc(100% - 32px);text-align:center}
-@media (prefers-reduced-motion:reduce){.row.just .box,.sync.s-busy svg{animation:none}.sec-head svg{transition:none}}
+@media (prefers-reduced-motion:reduce){.row.just .box,.gbox.just,.sync.s-busy svg{animation:none}.sec-head svg{transition:none}}
 </style>
 </head>
 <body>
@@ -194,7 +210,7 @@ hr{border:0;border-top:1px solid var(--line);margin:2px 0;width:100%}
 <script>
 (() => {
 'use strict';
-const VERSION = 2;
+const VERSION = 3;
 const PREFIX = 'habits1.';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -253,6 +269,8 @@ function cleanHabit(h) {
     target: type === 'count' && h.target !== '' && h.target != null && !isNaN(t) ? t : '',
     dir: h.dir === 'max' ? 'max' : 'min', section: String(h.section || '').trim() || 'Habits',
     order: Number(h.order) || 0, archived: !!h.archived, council: String(h.council || ''),
+    group: type === 'yn' ? String(h.group || '').trim().slice(0, 40) : '',
+    schedule: h.schedule === 'weekdays' || (h.schedule === 'weekly' && type === 'yn') ? h.schedule : 'daily',
   };
 }
 
@@ -304,18 +322,51 @@ function sections(list) {
   return [...map].map(([name, habits]) => ({name, habits}));
 }
 const isLimit = h => h.type === 'count' && h.dir === 'max';
+// Weeks run Sunday to Saturday, the same as the Executive Council scorecard.
+const weekStart = k => { const d = parseKey(k); d.setDate(d.getDate() - d.getDay()); return keyOf(d); };
+const isWeekend = k => { const g = parseKey(k).getDay(); return g === 0 || g === 6; };
+const isWeekly = h => h.type !== 'count' && h.schedule === 'weekly';
+const onDay = (h, day) => !(h.schedule === 'weekdays' && isWeekend(day));
+function weekMarks(h, day) { const ws = weekStart(day); const out = []; for (let i = 0; i < 7; i++) { const d = addDays(ws, i); if (val(h.id, d) > 0) out.push(d); } return out; }
 function isDone(h, day) {
   const v = val(h.id, day);
+  if (isWeekly(h)) return weekMarks(h, day).length > 0;
   if (h.type !== 'count') return v > 0;
   if (h.dir === 'max') return v <= (h.target === '' ? 0 : h.target);
   return v >= (h.target === '' || h.target <= 0 ? 1 : h.target);
+}
+// Habits in one section that share a group name show as one row of boxes, placed where the first one sits.
+const groupKey = h => (h.type !== 'count' && !isWeekly(h) && h.group) ? h.group.toLowerCase() : '';
+function buildItems(list) {
+  const out = []; const seen = new Map();
+  for (const h of list) {
+    const k = groupKey(h);
+    if (!k) { out.push({h}); continue; }
+    if (seen.has(k)) { seen.get(k).members.push(h); continue; }
+    const it = {group: h.group, section: h.section, members: [h]}; seen.set(k, it); out.push(it);
+  }
+  return out.map(it => it.members && it.members.length < 2 ? {h: it.members[0]} : it);
+}
+function groupMembers(section, name) {
+  const k = String(name || '').toLowerCase(); const s = sections().find(x => x.name === section);
+  return s ? s.habits.filter(h => groupKey(h) === k) : [];
+}
+const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Box labels: the number when names are "Group 1", "Group 2"; otherwise the first letter, or two where two names share one.
+function boxLabels(name, members) {
+  const re = new RegExp('^' + reEsc(name) + '\\s*#?(\\d+)$', 'i');
+  const nums = members.map(m => { const x = re.exec(m.name.trim()); return x ? x[1] : ''; });
+  if (nums.every(Boolean)) return {labels: nums, numbered: true};
+  const first = members.map(m => m.name.trim().charAt(0).toUpperCase());
+  return {numbered: false, labels: members.map((m, i) => first.filter(f => f === first[i]).length > 1 ? first[i] + m.name.trim().charAt(1).toLowerCase() : first[i])};
 }
 function goalText(h) {
   if (h.type !== 'count' || h.target === '') return '';
   if (h.dir === 'max') return h.target === 0 ? 'Goal: 0' : `Goal: ${h.target} or fewer`;
   return `Goal: ${h.target} or more`;
 }
-function saveHabit(h) { const i = S.habits.findIndex(x => x.id === h.id); if (i >= 0) S.habits[i] = h; else S.habits.push(h); enqueue('h|' + h.id, {k: 'habit', habit: h}); }
+function habitOp(h) { const o = Object.assign({}, h); if (!S.sync.v3) { delete o.group; delete o.schedule; } return {k: 'habit', habit: o}; }
+function saveHabit(h) { const i = S.habits.findIndex(x => x.id === h.id); if (i >= 0) S.habits[i] = h; else S.habits.push(h); enqueue('h|' + h.id, habitOp(h)); }
 function renumber(secs) {
   let n = 0;
   for (const s of secs) for (const h of s.habits) { n += 10; if (h.order !== n || h.section !== s.name) { h.order = n; h.section = s.name; saveHabit(h); } }
@@ -327,11 +378,19 @@ function firstDay() {
   return min;
 }
 function stats(h, first) {
+  if (isWeekly(h)) {
+    const cur = weekStart(S.today); let done = 0, span = 0;
+    for (let i = 0; i < 8; i++) { const ws = addDays(cur, -7 * i); if (addDays(ws, 6) < first) break; span++; if (weekMarks(h, ws).length) done++; }
+    let streak = 0, ws = weekMarks(h, cur).length ? cur : addDays(cur, -7);
+    while (addDays(ws, 6) >= first && weekMarks(h, ws).length) { streak++; ws = addDays(ws, -7); }
+    return {done, span, streak, unit: 'week'};
+  }
   let done = 0, span = 0;
-  for (let i = 0; i < 30; i++) { const d = addDays(S.today, -i); if (d < first) break; span++; if (isDone(h, d)) done++; }
-  let streak = 0, d = isDone(h, S.today) ? S.today : addDays(S.today, -1);
-  while (d >= first && isDone(h, d)) { streak++; d = addDays(d, -1); }
-  return {done, span, streak};
+  for (let i = 0; i < 30; i++) { const d = addDays(S.today, -i); if (d < first) break; if (!onDay(h, d)) continue; span++; if (isDone(h, d)) done++; }
+  let streak = 0, d = S.today;
+  if (!(onDay(h, d) && isDone(h, d))) d = addDays(d, -1);
+  for (let g = 0; g < 800 && d >= first; g++) { if (!onDay(h, d)) { d = addDays(d, -1); continue; } if (!isDone(h, d)) break; streak++; d = addDays(d, -1); }
+  return {done, span, streak, unit: h.schedule === 'weekdays' ? 'weekday' : 'day'};
 }
 
 // ---------- sync with the Google Sheet ----------
@@ -356,11 +415,12 @@ async function post(url, body) {
 }
 
 function everythingToQueue() {
-  for (const h of S.habits) enqueue('h|' + h.id, {k: 'habit', habit: h});
+  for (const h of S.habits) enqueue('h|' + h.id, habitOp(h));
   for (const mk of store.keys('m.')) { const m = month(mk); for (const d of Object.keys(m)) for (const id of Object.keys(m[d])) enqueue('m|' + id + '|' + d, {k: 'mark', h: id, d, v: m[d][id]}); }
 }
 
 function adopt(res) {
+  S.sync.v3 = Number(res.version) >= 3;
   S.habits = res.habits.map(cleanHabit);
   const from = res.from || '';
   const months = new Set(Object.keys(res.marks || {}).map(d => d.slice(0, 7)));
@@ -374,7 +434,7 @@ function adopt(res) {
   // Anything tapped while the request was in the air is still in the queue: put it back on top.
   for (const op of Object.values(S.queue)) {
     if (op.k === 'mark') putVal(op.h, op.d, op.v);
-    else if (op.k === 'habit') { const i = S.habits.findIndex(x => x.id === op.habit.id); if (i >= 0) S.habits[i] = op.habit; else S.habits.push(op.habit); }
+    else if (op.k === 'habit') { const i = S.habits.findIndex(x => x.id === op.habit.id); const h = cleanHabit(Object.assign({}, i >= 0 ? S.habits[i] : {}, op.habit)); if (i >= 0) S.habits[i] = h; else S.habits.push(h); }
   }
 }
 
@@ -414,7 +474,7 @@ async function sync(opts) {
 
 // ---------- rendering ----------
 function tallyFor(day) {
-  const list = S.habits.filter(h => !h.archived && !isLimit(h));
+  const list = S.habits.filter(h => !h.archived && !isLimit(h) && onDay(h, day));
   return {done: list.filter(h => isDone(h, day)).length, of: list.length};
 }
 
@@ -427,7 +487,7 @@ function renderHead() {
     const isToday = S.day === S.today;
     const title = isToday ? 'Today' : S.day === addDays(S.today, -1) ? 'Yesterday' : dayName(S.day);
     const t = tallyFor(S.day);
-    const beads = sections().map((s, i) => `<div class="bgroup" style="flex:${s.habits.length};--c:var(--c${i % 7})">${s.habits.map(h => {
+    const beads = sections().map((s, i) => ({s, i, vis: s.habits.filter(h => onDay(h, S.day))})).filter(x => x.vis.length).map(({s, i, vis}) => `<div class="bgroup" style="flex:${vis.length};--c:var(--c${i % 7})">${vis.map(h => {
       const over = isLimit(h) && !isDone(h, S.day);
       return `<i class="bead ${over ? 'over' : (!isLimit(h) && isDone(h, S.day)) ? 'on' : ''}"></i>`; }).join('')}</div>`).join('');
     html = `<div class="bar">
@@ -461,8 +521,10 @@ function renderHead() {
 function rowHtml(h) {
   const v = val(h.id, S.day); const just = S.just === h.id ? ' just' : '';
   if (h.type !== 'count') {
-    return `<button class="row yn${v > 0 ? ' on' : ''}${just}" data-act="toggle" data-h="${esc(h.id)}" aria-pressed="${v > 0}">
-      <span class="name">${esc(h.name)}${h.council ? '<span class="tag">Council</span>' : ''}</span><span class="box" aria-hidden="true">${ICON.check}</span></button>`;
+    const on = isDone(h, S.day); let sub = '';
+    if (isWeekly(h)) { const ms = weekMarks(h, S.day); sub = !ms.length ? 'Once a week' : ms.includes(S.today) ? 'Done today' : 'Done ' + dayName(ms[0]); }
+    return `<button class="row yn${on ? ' on' : ''}${just}" data-act="${isWeekly(h) ? 'toggle-week' : 'toggle'}" data-h="${esc(h.id)}" aria-pressed="${on}">
+      <span class="name">${esc(h.name)}${h.council ? '<span class="tag">Council</span>' : ''}${sub ? `<span class="goal">${esc(sub)}</span>` : ''}</span><span class="box" aria-hidden="true">${ICON.check}</span></button>`;
   }
   const cls = isLimit(h) ? (isDone(h, S.day) ? '' : ' over') : (isDone(h, S.day) && v > 0 ? ' met' : '');
   const goal = goalText(h);
@@ -473,6 +535,18 @@ function rowHtml(h) {
     <button class="step" data-act="inc" data-h="${esc(h.id)}" aria-label="Add one">+</button>
   </div>`;
 }
+
+function groupHtml(g) {
+  const {labels, numbered} = boxLabels(g.group, g.members);
+  const done = g.members.filter(m => val(m.id, S.day) > 0).length; const all = done === g.members.length;
+  const head = `<span class="name">${esc(g.group)}</span><span class="goal">${done} of ${g.members.length}</span>`;
+  return `<div class="row grp${all ? ' on' : ''}${g.members.length > 4 ? ' stacked' : ''}">
+    ${numbered ? `<button class="grow" data-act="grp-next" data-g="${esc(g.group)}" data-s="${esc(g.section)}" aria-label="Mark the next ${esc(g.group)}">${head}</button>` : `<div class="grow static">${head}</div>`}
+    <div class="gboxes">${g.members.map((m, i) => { const on = val(m.id, S.day) > 0;
+      return `<button class="gbox${on ? ' on' : ''}${S.just === m.id ? ' just' : ''}" data-act="toggle" data-h="${esc(m.id)}" aria-pressed="${on}" aria-label="${esc(m.name)}">${esc(labels[i])}</button>`; }).join('')}</div>
+  </div>`;
+}
+const itemHtml = it => it.members ? groupHtml(it) : rowHtml(it.h);
 
 function renderToday() {
   const secs = sections();
@@ -489,15 +563,18 @@ function renderToday() {
     return;
   }
   if (!secs.length) { $('#view').innerHTML = `<div class="empty">${S.syncing ? 'Loading your habits.' : 'No habits yet.'}</div><button class="add" data-act="add-habit">Add a habit</button>`; return; }
+  let resting = 0;
   $('#view').innerHTML = secs.map((s, i) => {
-    const todo = s.habits.filter(h => !isLimit(h)); const done = todo.filter(h => isDone(h, S.day)).length;
+    const vis = s.habits.filter(h => onDay(h, S.day)); resting += s.habits.length - vis.length;
+    if (!vis.length) return '';
+    const todo = vis.filter(h => !isLimit(h)); const done = todo.filter(h => isDone(h, S.day)).length;
     const open = !S.ui.collapsed[s.name];
     return `<section class="sec" style="--c:var(--c${i % 7})">
       <button class="sec-head" data-act="collapse" data-s="${esc(s.name)}" aria-expanded="${open}">
         <span class="sec-name">${esc(s.name)}</span><span class="sec-count${todo.length && done === todo.length ? ' all' : ''}">${todo.length ? `${done} of ${todo.length}` : ''}</span>${ICON.down}</button>
-      ${open ? `<div class="rows">${s.habits.map(rowHtml).join('')}</div>` : ''}
+      ${open ? `<div class="rows">${buildItems(vis).map(itemHtml).join('')}</div>` : ''}
     </section>`;
-  }).join('') + `<button class="add" data-act="add-habit">Add a habit</button>`;
+  }).join('') + (resting ? `<p class="hint">${resting} Monday to Friday ${resting === 1 ? 'habit is' : 'habits are'} off today.</p>` : '') + `<button class="add" data-act="add-habit">Add a habit</button>`;
 }
 
 function weekCols() { const w = Math.min(window.innerWidth, 720) - 22; const name = Math.max(128, Math.min(260, Math.round(w * 0.42))); return Math.max(4, Math.min(10, Math.floor((w - name) / 42))); }
@@ -507,12 +584,18 @@ function renderWeek() {
   const secs = sections();
   if (!secs.length) { $('#view').innerHTML = `<div class="empty">No habits yet.</div>`; return; }
   const head = `<div class="g-head" style="${cols}"><span></span>${days.map(d => `<span class="gday${d === S.today ? ' today' : ''}">${esc(parseKey(d).toLocaleDateString(undefined, {weekday: 'short'}))}<b>${parseKey(d).getDate()}</b></span>`).join('')}<span></span></div>`;
-  const body = secs.map((s, i) => `<div class="gsec" style="--c:var(--c${i % 7})">${esc(s.name)}</div>` + s.habits.map(h => `<div class="g-row" style="${cols};--c:var(--c${i % 7})"><span class="gname">${esc(h.name)}</span>${days.map(d => cellHtml(h, d)).join('')}<span></span></div>`).join('')).join('');
-  $('#view').innerHTML = `<div class="grid">${head}${body}</div><p class="hint">Tap a square to mark or unmark that day. Tap a number to change it.</p>`;
+  const body = secs.map((s, i) => `<div class="gsec" style="--c:var(--c${i % 7})">${esc(s.name)}</div>` + buildItems(s.habits).map(it => `<div class="g-row" style="${cols};--c:var(--c${i % 7})"><span class="gname">${esc(it.members ? it.group : it.h.name)}</span>${days.map(d => it.members ? grpCell(it, d, i % 7) : cellHtml(it.h, d)).join('')}<span></span></div>`).join('')).join('');
+  $('#view').innerHTML = `<div class="grid">${head}${body}</div><p class="hint">Tap a square to mark or unmark that day. Tap a number to change it, or to mark each one in a shared row. Dashed squares are in a week where a once-a-week habit is already done.</p>`;
+}
+function grpCell(g, d, c) {
+  const n = g.members.filter(m => val(m.id, d) > 0).length; const rest = g.members.every(m => !onDay(m, d));
+  const cls = (n === g.members.length ? ' on' : n ? '' : ' zero') + (rest ? ' rest' : '');
+  return `<button class="cell${cls}" data-act="grp-day" data-g="${esc(g.group)}" data-s="${esc(g.section)}" data-d="${d}" data-c="${c}" aria-label="${esc(g.group)}, ${esc(shortDate(d))}: ${n} of ${g.members.length}">${n}</button>`;
 }
 function cellHtml(h, d) {
   const v = val(h.id, d); const label = `${esc(h.name)}, ${esc(shortDate(d))}`;
-  if (h.type !== 'count') return `<button class="cell${v > 0 ? ' on' : ''}" data-act="cell" data-h="${esc(h.id)}" data-d="${d}" aria-pressed="${v > 0}" aria-label="${label}">${ICON.check}</button>`;
+  const extra = (onDay(h, d) ? '' : ' rest') + (isWeekly(h) && !v && weekMarks(h, d).length ? ' wkdone' : '');
+  if (h.type !== 'count') return `<button class="cell${v > 0 ? ' on' : ''}${extra}" data-act="cell" data-h="${esc(h.id)}" data-d="${d}" aria-pressed="${v > 0}" aria-label="${label}">${ICON.check}</button>`;
   const cls = isLimit(h) ? (isDone(h, d) ? (v ? '' : ' zero') : ' over') : (v > 0 && isDone(h, d) ? ' on' : (v ? '' : ' zero'));
   return `<button class="cell${cls}" data-act="num" data-h="${esc(h.id)}" data-d="${d}" aria-label="${label}: ${v}">${v}</button>`;
 }
@@ -527,9 +610,10 @@ function renderManage() {
         <button class="mini" data-act="sec-down" data-s="${esc(s.name)}" aria-label="Move section down" ${i === secs.length - 1 ? 'disabled' : ''}>${ICON.down}</button>
       </div>
       <div class="rows">${s.habits.map((h, j) => { const st = stats(h, first);
-        const streak = isLimit(h) ? '' : (st.streak > 0 ? `${st.streak}-day streak, ` : '');
+        const streak = isLimit(h) ? '' : (st.streak > 0 ? `${st.streak}-${st.unit} streak, ` : '');
+        const when = isWeekly(h) ? 'Once a week. ' : h.schedule === 'weekdays' ? 'Mon to Fri. ' : '';
         return `<div class="mrow">
-          <button class="mmain" data-act="edit-habit" data-h="${esc(h.id)}"><span class="name">${esc(h.name)}</span><span class="stat">${streak}${st.done} of the last ${st.span} ${st.span === 1 ? 'day' : 'days'}${h.type === 'count' && goalText(h) ? '. ' + esc(goalText(h)) : ''}</span></button>
+          <button class="mmain" data-act="edit-habit" data-h="${esc(h.id)}"><span class="name">${esc(h.name)}${groupKey(h) && groupMembers(s.name, h.group).length > 1 ? `<span class="tag">${esc(h.group)}</span>` : ''}</span><span class="stat">${when}${streak}${st.done} of the last ${st.span} ${st.unit}${st.span === 1 ? '' : 's'}${h.type === 'count' && goalText(h) ? '. ' + esc(goalText(h)) : ''}</span></button>
           <button class="mini" data-act="up" data-h="${esc(h.id)}" aria-label="Move up" ${j === 0 ? 'disabled' : ''}>${ICON.up}</button>
           <button class="mini" data-act="down" data-h="${esc(h.id)}" aria-label="Move down" ${j === s.habits.length - 1 ? 'disabled' : ''}>${ICON.down}</button>
         </div>`; }).join('')}</div>
@@ -579,13 +663,24 @@ function drawSheet() {
         ${d.type === 'count' ? `<div class="f">Daily goal (optional)<div class="pair">
             <select class="inp" name="dir"><option value="min" ${d.dir !== 'max' ? 'selected' : ''}>At least</option><option value="max" ${d.dir === 'max' ? 'selected' : ''}>At most</option></select>
             <input class="inp" name="target" type="number" inputmode="numeric" min="0" step="1" value="${d.target === '' || d.target == null ? '' : esc(d.target)}" placeholder="number"></div></div>` : ''}
+        <div class="f">How often
+          <div class="seg${d.type === 'count' ? '' : ' seg3'}"><button type="button" data-act="sched" data-v="daily" aria-pressed="${(d.schedule || 'daily') === 'daily'}">Every day</button><button type="button" data-act="sched" data-v="weekdays" aria-pressed="${d.schedule === 'weekdays'}">Mon to Fri</button>${d.type === 'count' ? '' : `<button type="button" data-act="sched" data-v="weekly" aria-pressed="${d.schedule === 'weekly'}">Once a week</button>`}</div>
+        </div>
         <label class="f">Section<select class="inp" name="section" data-change="section">${opts.map(n => `<option ${!d.newSection && n === d.section ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="__new__" ${d.newSection ? 'selected' : ''}>New section</option></select></label>
         ${d.newSection ? `<label class="f">New section name<input class="inp" name="newSection" maxlength="40" required autocomplete="off" value="${esc(d.newName || '')}"></label>` : ''}
+        ${d.type !== 'count' && d.schedule !== 'weekly' ? `<label class="f">Share a row with (optional)<input class="inp" name="group" list="groupNames" value="${esc(d.group || '')}" maxlength="40" autocomplete="off" placeholder="For example Affirmations"><datalist id="groupNames">${[...new Set(S.habits.filter(x => !x.archived && x.group).map(x => x.group))].map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+        <p class="note" style="margin-top:-6px">Habits in the same section with the same name here show as one row of boxes.</p>` : ''}
         ${d.council ? `<p class="note">This habit is shared with the Executive Council scorecard. Marking it here marks it there, and the other way round.</p>` : ''}
         <div class="btns"><button class="primary" type="submit">${d.id ? 'Save' : 'Add habit'}</button>
         ${d.id ? `<button class="danger" type="button" data-act="remove-habit" data-h="${esc(d.id)}">${S.armed === 'rm:' + d.id ? 'Tap again to remove' : 'Remove habit'}</button>` : ''}</div>
         ${d.id ? `<p class="note">Removing a habit hides it. Its history is kept, and you can put it back from the bottom of the Habits list.</p>` : ''}
       </form>`;
+  } else if (o.kind === 'grp') {
+    const ms = groupMembers(o.data.s, o.data.g); if (!ms.length) return closeSheet();
+    html = `${head(o.data.g)}<p class="note">${esc(longDate(o.data.d))}</p>
+      <div class="rows" style="--c:var(--c${Number(o.data.c) || 0})">${ms.map(m => { const on = val(m.id, o.data.d) > 0;
+        return `<button class="row yn${on ? ' on' : ''}" data-act="grp-toggle" data-h="${esc(m.id)}" aria-pressed="${on}"><span class="name">${esc(m.name)}</span><span class="box" aria-hidden="true">${ICON.check}</span></button>`; }).join('')}</div>
+      <div class="btns"><button class="primary" data-act="close">Done</button></div>`;
   } else if (o.kind === 'section') {
     html = `${head('Rename section')}<form data-form="section" style="display:grid;gap:14px">
       <label class="f">Section name<input class="inp" name="name" value="${esc(o.data.name)}" maxlength="40" required autocomplete="off"></label>
@@ -635,6 +730,7 @@ function readHabitForm(form) {
   if (fd.has('dir')) d.dir = fd.get('dir') === 'max' ? 'max' : 'min';
   if (fd.has('target')) d.target = String(fd.get('target')).trim() === '' ? '' : Math.max(0, Math.round(Number(fd.get('target')) || 0));
   if (fd.has('newSection')) d.newName = String(fd.get('newSection') || '');
+  if (fd.has('group')) d.group = String(fd.get('group') || '').trim();
   const sec = fd.get('section');
   if (sec === '__new__') d.newSection = true; else if (sec != null) { d.newSection = false; d.section = String(sec); }
   return d;
@@ -661,9 +757,15 @@ document.addEventListener('click', ev => {
     case 'collapse': { const s = b.dataset.s; if (S.ui.collapsed[s]) delete S.ui.collapsed[s]; else S.ui.collapsed[s] = 1; saveMeta(); renderMain(); break; }
     case 'open-sync': openSheet('sync'); break;
     case 'close': closeSheet(); break;
-    case 'add-habit': openSheet('habit', {type: 'yn', dir: 'min', target: ''}); setTimeout(() => { const i = $('#overlay input[name="name"]'); if (i) i.focus(); }, 50); break;
+    case 'add-habit': openSheet('habit', {type: 'yn', dir: 'min', target: '', schedule: 'daily', group: ''}); setTimeout(() => { const i = $('#overlay input[name="name"]'); if (i) i.focus(); }, 50); break;
     case 'edit-habit': if (h) openSheet('habit', Object.assign({}, h)); break;
-    case 'type': { const f = b.closest('form'); const d = readHabitForm(f); d.type = b.dataset.v; drawSheet(); break; }
+    case 'type': { const f = b.closest('form'); const d = readHabitForm(f); d.type = b.dataset.v; if (d.type === 'count' && d.schedule === 'weekly') d.schedule = 'daily'; drawSheet(); break; }
+    case 'sched': { const f = b.closest('form'); const d = readHabitForm(f); d.schedule = b.dataset.v; drawSheet(); break; }
+    case 'toggle-week': if (h) { const ms = weekMarks(h, S.day); if (ms.length) ms.forEach(x => mark(h.id, x, 0)); else { mark(h.id, S.day, 1); S.just = h.id; } render(); } break;
+    case 'grp-next': { const ms = groupMembers(b.dataset.s, b.dataset.g).filter(m => onDay(m, S.day)); const next = ms.find(m => !(val(m.id, S.day) > 0));
+      if (next) { mark(next.id, S.day, 1); S.just = next.id; render(); } else toast('All ' + ms.length + ' are marked for this day. Tap a box to undo one.'); break; }
+    case 'grp-day': openSheet('grp', {s: b.dataset.s, g: b.dataset.g, d: b.dataset.d, c: b.dataset.c}); break;
+    case 'grp-toggle': if (h && S.overlay && S.overlay.kind === 'grp') { const d = S.overlay.data.d; mark(h.id, d, val(h.id, d) > 0 ? 0 : 1); drawSheet(); render(); } break;
     case 'remove-habit': if (h && arm('rm:' + h.id)) { h.archived = true; saveHabit(h); saveMeta(); scheduleSync(2500); closeSheet(); render(); toast('Removed. You can put it back from the bottom of the Habits list.'); } break;
     case 'restore': if (h) { h.archived = false; const all = S.habits.filter(x => !x.archived && x.section === h.section && x.id !== h.id); h.order = all.length ? Math.max(...all.map(x => x.order)) + 5 : Math.max(0, ...S.habits.map(x => x.order)) + 10; saveHabit(h); renumber(sections()); render(); } break;
     case 'up': case 'down': if (h) { const secs = sections(); const s = secs.find(x => x.name === h.section); const i = s.habits.indexOf(h); const j = i + (act === 'up' ? -1 : 1);
@@ -695,7 +797,8 @@ document.addEventListener('submit', ev => {
     const section = (d.newSection ? (d.newName || '').trim() : d.section) || 'Habits';
     const existing = d.id ? byId(d.id) : null;
     const h = cleanHabit({id: d.id || 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name, type: d.type, target: d.target, dir: d.dir, section,
-      order: existing ? existing.order : 0, archived: false, council: existing ? existing.council : ''});
+      order: existing ? existing.order : 0, archived: false, council: existing ? existing.council : '',
+      group: d.type !== 'count' && d.schedule !== 'weekly' ? (d.group || '') : '', schedule: d.schedule || 'daily'});
     if (!existing || existing.section !== section) {
       const mates = S.habits.filter(x => !x.archived && x.section === section && x.id !== h.id);
       h.order = mates.length ? Math.max(...mates.map(x => x.order)) + 5 : Math.max(0, ...S.habits.map(x => x.order)) + 10;
