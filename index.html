@@ -371,7 +371,7 @@ function boxLabels(name, members) {
   const initial = t => /^\d/.test(t) ? t.match(/^\d+/)[0] : t.charAt(0).toUpperCase();
   const first = rest.map(initial);
   if (new Set(first).size === first.length) return {numbered: false, labels: first};
-  // Two names start alike: if the row title has one comma-separated part per habit ("1 Thing, Fin, Partners"), use those letters.
+  // Two names start alike: if the row title has one comma-separated part per habit ("Walk, Read, Stretch"), use those letters.
   const parts = String(name).split(',').map(t => t.trim()).filter(Boolean);
   if (parts.length === members.length) { const p = parts.map(initial); if (new Set(p).size === p.length) return {numbered: false, labels: p}; }
   return {numbered: false, labels: rest.map((r, i) => !/^\d/.test(r) && first.filter(f => f === first[i]).length > 1 ? first[i] + r.charAt(1).toLowerCase() : first[i])};
@@ -553,7 +553,7 @@ function rowHtml(h) {
 }
 
 // On a day when some habits of a shared row are off (Monday to Friday ones on a weekend), leave their parts out of a
-// title written one part per habit, so "Tidy 5, Pics 5, Ital/Port" reads "Tidy 5, Pics 5" on Saturday.
+// title written one part per habit, so "Walk 5, Read 5, Spanish" reads "Walk 5, Read 5" on Saturday.
 function shownTitle(g) {
   const all = groupMembers(g.section, g.group, isWeekly(g.members[0]));
   if (all.length <= g.members.length) return g.group;
