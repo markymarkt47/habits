@@ -212,7 +212,7 @@ hr{border:0;border-top:1px solid var(--line);margin:2px 0;width:100%}
 <script>
 (() => {
 'use strict';
-const VERSION = 9;
+const VERSION = 10;
 const PREFIX = 'habits1.';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -334,7 +334,8 @@ const isWeekly = h => h.type !== 'count' && h.schedule === 'weekly';
 const UNUSUAL = 'unusual-day';
 const unusualRow = () => { const m = S.habits.find(h => h.id === UNUSUAL); return m && !m.archived ? m : null; };
 const isUnusual = day => !!unusualRow() && val(UNUSUAL, day) > 0;
-const offWhenUnusual = h => { const m = unusualRow(); return !!m && h.section === m.section && h.order > m.order; };
+// Habits elsewhere can be turned off too: list their ids, separated by commas, in the marker's Group cell.
+const offWhenUnusual = h => { const m = unusualRow(); return !!m && ((h.section === m.section && h.order > m.order) || String(m.group || '').split(',').map(t => t.trim()).includes(h.id)); };
 const onDay = (h, day) => !(h.schedule === 'weekdays' && isWeekend(day)) && !(offWhenUnusual(h) && isUnusual(day));
 function weekMarks(h, day) { const ws = weekStart(day); const out = []; for (let i = 0; i < 7; i++) { const d = addDays(ws, i); if (val(h.id, d) > 0) out.push(d); } return out; }
 function isDone(h, day) {
