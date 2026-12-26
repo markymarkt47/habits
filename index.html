@@ -136,6 +136,12 @@ button.row:active,.row .grow:active{background:var(--surface-2)}
 .cell.over{background:var(--bad);border-color:var(--bad);color:var(--on-c)}
 .cell.zero{color:var(--ink-3)}
 .hint{font-size:13px;color:var(--ink-2);padding:10px 6px}
+.unusual{display:flex;align-items:center;gap:10px;border:0;background:none;color:var(--ink-2);font-size:14px;padding:8px 6px;min-height:40px}
+.ubox{flex:none;width:22px;height:22px;border-radius:7px;border:2px solid var(--box);display:grid;place-items:center}
+.ubox svg{width:14px;height:14px;stroke:var(--bg);fill:none;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+.unusual.on{color:var(--ink)}
+.unusual.on .ubox{background:var(--ink);border-color:var(--ink)}
+.unusual.on .ubox svg{opacity:1}
 
 /* habits (manage) */
 .primary{border:0;border-radius:12px;background:var(--c1);color:var(--on-c);font-weight:700;padding:13px 18px}
@@ -206,7 +212,7 @@ hr{border:0;border-top:1px solid var(--line);margin:2px 0;width:100%}
 <script>
 (() => {
 'use strict';
-const VERSION = 8;
+const VERSION = 9;
 const PREFIX = 'habits1.';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -312,7 +318,7 @@ function mark(id, day, v) {
 // ---------- habits ----------
 const byId = id => S.habits.find(h => h.id === id);
 function sections(list) {
-  const act = (list || S.habits).filter(h => !h.archived).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  const act = (list || S.habits).filter(h => !h.archived && h.id !== UNUSUAL).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
   const map = new Map();
   for (const h of act) { if (!map.has(h.section)) map.set(h.section, []); map.get(h.section).push(h); }
   return [...map].map(([name, habits]) => ({name, habits}));
@@ -323,7 +329,13 @@ const secC = i => [0, 1, 3, 4, 5, 6, 2][i % 7];
 const weekStart = k => { const d = parseKey(k); d.setDate(d.getDate() - d.getDay()); return keyOf(d); };
 const isWeekend = k => { const g = parseKey(k).getDay(); return g === 0 || g === 6; };
 const isWeekly = h => h.type !== 'count' && h.schedule === 'weekly';
-const onDay = (h, day) => !(h.schedule === 'weekdays' && isWeekend(day));
+// "Unusual day" (a holiday, a vacation): a hidden habit with this id marks the day. On a marked day, the habits that
+// come after it in its own section are off. Move it in the Habits tab of the sheet (Section, Order) to change which.
+const UNUSUAL = 'unusual-day';
+const unusualRow = () => { const m = S.habits.find(h => h.id === UNUSUAL); return m && !m.archived ? m : null; };
+const isUnusual = day => !!unusualRow() && val(UNUSUAL, day) > 0;
+const offWhenUnusual = h => { const m = unusualRow(); return !!m && h.section === m.section && h.order > m.order; };
+const onDay = (h, day) => !(h.schedule === 'weekdays' && isWeekend(day)) && !(offWhenUnusual(h) && isUnusual(day));
 function weekMarks(h, day) { const ws = weekStart(day); const out = []; for (let i = 0; i < 7; i++) { const d = addDays(ws, i); if (val(h.id, d) > 0) out.push(d); } return out; }
 function isDone(h, day) {
   const v = val(h.id, day);
@@ -483,7 +495,7 @@ async function sync(opts) {
 
 // ---------- rendering ----------
 function tallyFor(day) {
-  const list = S.habits.filter(h => !h.archived && !isLimit(h) && onDay(h, day));
+  const list = S.habits.filter(h => !h.archived && h.id !== UNUSUAL && !isLimit(h) && onDay(h, day));
   return {done: list.filter(h => isDone(h, day)).length, of: list.length};
 }
 
@@ -514,7 +526,7 @@ function renderHead() {
       </div>`;
     top.classList.remove('past');
   } else {
-    const n = S.habits.filter(h => !h.archived).length;
+    const n = S.habits.filter(h => !h.archived && h.id !== UNUSUAL).length;
     html = `<div class="bar"><div class="titleblock"><span class="title">Habits</span><span class="sub">${n} ${n === 1 ? 'habit' : 'habits'}. Tap one to change it.</span></div>${syncBtn}</div>`;
     top.classList.remove('past');
   }
@@ -585,7 +597,7 @@ function renderToday() {
     return;
   }
   if (!secs.length) { $('#view').innerHTML = `<div class="empty">${S.syncing ? 'Loading your habits.' : 'No habits yet.'}</div><button class="add" data-act="add-habit">Add a habit</button>`; return; }
-  let resting = 0;
+  let resting = 0; const unusual = isUnusual(S.day);
   $('#view').innerHTML = secs.map((s, i) => {
     const vis = s.habits.filter(h => onDay(h, S.day)); resting += s.habits.length - vis.length;
     if (!vis.length) return '';
@@ -600,7 +612,8 @@ function renderToday() {
         <span class="sec-name">${esc(s.name)}</span><span class="sec-count${full ? ' all' : ''}">${todo.length ? `${done} of ${todo.length}${vis.every(isWeekly) ? ' this week' : ''}` : ''}</span>${ICON.down}</button>` : ''}
       ${open ? `<div class="rows">${buildItems(vis).map(itemHtml).join('')}</div>` : ''}
     </section>`;
-  }).join('') + (resting ? `<p class="hint">${resting} Monday to Friday ${resting === 1 ? 'habit is' : 'habits are'} off today.</p>` : '');
+  }).join('') + (resting ? `<p class="hint">${resting} ${unusual ? '' : 'Monday to Friday '}${resting === 1 ? 'habit is' : 'habits are'} off today.</p>` : '')
+    + (unusualRow() ? `<button class="unusual${unusual ? ' on' : ''}" data-act="toggle-unusual" role="checkbox" aria-checked="${unusual}"><span class="ubox">${ICON.check}</span>Unusual day (holiday, vacation)</button>` : '');
 }
 
 function weekCols() { const w = Math.min(window.innerWidth, 720) - 22; const name = Math.max(128, Math.min(260, Math.round(w * 0.42))); return Math.max(4, Math.min(10, Math.floor((w - name) / 42))); }
@@ -781,6 +794,7 @@ document.addEventListener('click', ev => {
     case 'week-next': { const n = addDays(S.weekEnd, weekCols()); S.weekEnd = n > S.today ? S.today : n; render(); break; }
     case 'week-today': S.weekEnd = S.today; render(); break;
     case 'tab': setTab(b.dataset.tab); break;
+    case 'toggle-unusual': mark(UNUSUAL, S.day, isUnusual(S.day) ? 0 : 1); render(); break;
     case 'collapse': { const s = b.dataset.s; const open = b.getAttribute('aria-expanded') === 'true';
       if (S.hold && S.hold.s === s) S.hold = null;
       if (b.dataset.full) { if (open) delete S.ui.opened[s]; else { delete S.ui.collapsed[s]; S.ui.opened = {[s]: S.day, ...Object.fromEntries(Object.entries(S.ui.opened).filter(([k, d]) => k !== s && d === S.day))}; } }
